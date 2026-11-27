@@ -11,7 +11,7 @@ Projekt stacji pogodowej dla zjailbreakowanego czytnika Kindle 4 (ekran e-ink `6
 - `server/assets/` – lokalne czcionki TTF (`DejaVuSans.ttf`, `DejaVuSans-Bold.ttf`) używane zarówno lokalnie, jak i na Ubuntu w CI.
 - `server/main.py` – lokalny serwer FastAPI z endpointem `GET /weather.png` zwracającym `FileResponse` (z nagłówkiem `Cache-Control: no-store`).
 - `kindle-client/update.sh` – skrypt dla Kindle 4: włącza Wi-Fi (`lipc-set-prop com.lab126.cmd wirelessEnable 1`), czeka na połączenie, pobiera `weather.png` z `https://konqu.github.io/kindle-weather-app/weather.png` do `/tmp/weather.png`, czyści ekran (`eips -c`), wyświetla obraz (`eips -g /tmp/weather.png`) i wyłącza Wi-Fi.
-- `.github/workflows/update_weather.yml` – workflow GitHub Actions (Ubuntu, Python 3.12, harmonogram `*/30 * * * *` oraz `workflow_dispatch`), który uruchamia `python -m server.renderer` i wypycha `./docs` na gałąź `gh-pages` przez `peaceiris/actions-gh-pages@v4` (`force_orphan: true`).
+- `.github/workflows/update_weather.yml` – workflow GitHub Actions (Ubuntu, Python 3.12, harmonogram `50 * * * *` oraz `workflow_dispatch`), który uruchamia `python -m server.renderer` i wypycha `./docs` na gałąź `gh-pages` przez `peaceiris/actions-gh-pages@v4` (`force_orphan: true`).
 - `requirements.txt` – zależności projektu (`fastapi`, `uvicorn`, `requests`, `pillow`).
 
 ## Komendy

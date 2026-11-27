@@ -42,8 +42,9 @@ while [ "$i" -lt "$WIFI_WAIT_SECONDS" ]; do
     i=$((i + 1))
 done
 
-# Pobierz obraz pogody i wyświetl go na ekranie e-ink
-if "$CURL_BIN" -fsSLk --connect-timeout 15 --max-time 30 "$SERVER_URL" -o "$IMG_PATH" && [ -s "$IMG_PATH" ]; then
+# Pobierz obraz pogody (z parametrem ?t=... omijającym 10-minutowy cache CDN GitHub Pages) i wyświetl go na ekranie e-ink
+REQUEST_URL="${SERVER_URL}?t=$(date +%s)"
+if "$CURL_BIN" -fsSLk --connect-timeout 15 --max-time 30 "$REQUEST_URL" -o "$IMG_PATH" && [ -s "$IMG_PATH" ]; then
     eips -c
     eips -g "$IMG_PATH"
 fi
