@@ -1,7 +1,7 @@
 #!/bin/sh
 # Skrypt aktualizacji pogody dla zjailbreakowanego Kindle 4 (600x800, e-ink)
 
-SERVER_URL="${1:-http://192.168.1.100:8000/weather.png}"
+SERVER_URL="https://konqu.github.io/kindle-weather-app/weather.png"
 IMG_PATH="/tmp/weather.png"
 WIFI_WAIT_SECONDS=20
 
