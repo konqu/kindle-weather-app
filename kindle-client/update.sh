@@ -7,6 +7,7 @@ export PATH
 SERVER_URL="https://konqu.github.io/kindle-weather-app/weather.png"
 IMG_PATH="/tmp/weather.png"
 WIFI_WAIT_SECONDS=25
+LOW_BATTERY_THRESHOLD=15
 
 # Strefa czasowa Polski (CET/CEST z automatyczną zmianą czasu letniego/zimowego)
 POLAND_TZ="CET-1CEST,M3.5.0,M10.5.0/3"
@@ -48,6 +49,19 @@ if "$CURL_BIN" -fsSLk --connect-timeout 15 --max-time 30 "$REQUEST_URL" -o "$IMG
     eips -c
     eips -g "$IMG_PATH"
 fi
+
+# Dyskretny komunikat w prawym górnym marginesie, gdy poziom baterii <= LOW_BATTERY_THRESHOLD
+# (czysty ASCII bez znaku "%", bo wbudowany font eips na Kindle 4 go nie obsługuje)
+BATT_LEVEL="$(gasgauge-info -s 2>/dev/null | tr -cd '0-9')"
+case "$BATT_LEVEL" in
+    ""|*[!0-9]*)
+        ;;
+    *)
+        if [ "$BATT_LEVEL" -le "$LOW_BATTERY_THRESHOLD" ]; then
+            eips 25 0 "Niska bateria: ${BATT_LEVEL} proc"
+        fi
+        ;;
+esac
 
 # Wyłącz Wi-Fi, aby oszczędzać baterię
 lipc-set-prop com.lab126.cmd wirelessEnable 0
