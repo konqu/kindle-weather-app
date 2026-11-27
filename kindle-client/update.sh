@@ -1,9 +1,31 @@
 #!/bin/sh
 # Skrypt aktualizacji pogody dla zjailbreakowanego Kindle 4 (600x800, e-ink)
 
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
+
 SERVER_URL="https://konqu.github.io/kindle-weather-app/weather.png"
 IMG_PATH="/tmp/weather.png"
-WIFI_WAIT_SECONDS=20
+WIFI_WAIT_SECONDS=25
+
+# Strefa czasowa Polski (CET/CEST z automatyczną zmianą czasu letniego/zimowego)
+POLAND_TZ="CET-1CEST,M3.5.0,M10.5.0/3"
+
+# Cisza nocna 00:00–05:00 czasu polskiego (pomiń Wi-Fi i odświeżanie, chyba że podano --force)
+if [ "$1" != "--force" ]; then
+    LOCAL_HOUR="$(TZ="$POLAND_TZ" date +%H)"
+    case "$LOCAL_HOUR" in
+        00|01|02|03|04)
+            exit 0
+            ;;
+    esac
+fi
+
+if [ -x /mnt/us/weather/curl ]; then
+    CURL_BIN="/mnt/us/weather/curl"
+else
+    CURL_BIN="curl"
+fi
 
 # Włącz Wi-Fi
 lipc-set-prop com.lab126.cmd wirelessEnable 1
@@ -13,6 +35,7 @@ i=0
 while [ "$i" -lt "$WIFI_WAIT_SECONDS" ]; do
     STATE="$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)"
     if [ "$STATE" = "CONNECTED" ]; then
+        sleep 2
         break
     fi
     sleep 1
@@ -20,7 +43,7 @@ while [ "$i" -lt "$WIFI_WAIT_SECONDS" ]; do
 done
 
 # Pobierz obraz pogody i wyświetl go na ekranie e-ink
-if curl -fsSL --connect-timeout 15 --max-time 30 "$SERVER_URL" -o "$IMG_PATH" && [ -s "$IMG_PATH" ]; then
+if "$CURL_BIN" -fsSLk --connect-timeout 15 --max-time 30 "$SERVER_URL" -o "$IMG_PATH" && [ -s "$IMG_PATH" ]; then
     eips -c
     eips -g "$IMG_PATH"
 fi
