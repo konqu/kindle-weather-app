@@ -3,4 +3,6 @@ __pycache__/
 *.pyc
 .DS_Store
 docs/weather.png
+docs/details.png
 server/weather.png
+server/details.png

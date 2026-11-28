@@ -1,0 +1,42 @@
+{
+	"items": [
+		{
+			"name": "Stacja Pogodowa",
+			"priority": -1,
+			"items": [
+				{
+					"name": "Uruchom stacje pogodowa (gleboki sen)",
+					"action": "./bin/actions.sh",
+					"params": "start",
+					"exitmenu": true,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Odswiez pogode raz (ekran glowny)",
+					"action": "./bin/actions.sh",
+					"params": "once",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Pokaz ekran szczegolowy (wykres + smog)",
+					"action": "./bin/actions.sh",
+					"params": "details",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Pokaz poziom baterii",
+					"action": "./bin/actions.sh",
+					"params": "battery",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				}
+			]
+		}
+	]
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension>
+	<information>
+		<name>Stacja Pogodowa</name>
+		<version>1.0</version>
+		<author>konqu</author>
+		<id>KindleWeatherStation</id>
+	</information>
+	<menus>
+		<menu type="json" dynamic="true">menu.json</menu>
+	</menus>
+</extension>

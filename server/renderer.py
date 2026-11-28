@@ -19,6 +19,7 @@ LONGITUDE = 21.0122
 TIMEZONE = "Europe/Warsaw"
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+OPEN_METEO_AQ_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
@@ -26,7 +27,9 @@ FONT_BOLD_PATH = ASSETS_DIR / "DejaVuSans-Bold.ttf"
 FONT_REGULAR_PATH = ASSETS_DIR / "DejaVuSans.ttf"
 
 DEFAULT_OUTPUT_PATH = Path(__file__).resolve().parent / "weather.png"
+DEFAULT_DETAILS_PATH = Path(__file__).resolve().parent / "details.png"
 DOCS_OUTPUT_PATH = PROJECT_ROOT / "docs" / "weather.png"
+DOCS_DETAILS_OUTPUT_PATH = PROJECT_ROOT / "docs" / "details.png"
 
 POLISH_WEEKDAYS = [
     "Poniedziałek",
@@ -88,13 +91,48 @@ def fetch_weather_data(timeout: int = 10) -> dict[str, Any]:
             "temperature_2m,relative_humidity_2m,apparent_temperature,"
             "is_day,weather_code,pressure_msl,wind_speed_10m"
         ),
-        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        "hourly": "temperature_2m,precipitation_probability",
+        "daily": (
+            "weather_code,temperature_2m_max,temperature_2m_min,"
+            "precipitation_probability_max,sunrise,sunset,uv_index_max"
+        ),
         "timezone": TIMEZONE,
         "forecast_days": 5,
     }
     response = requests.get(OPEN_METEO_URL, params=params, timeout=timeout)
     response.raise_for_status()
     return response.json()
+
+
+def fetch_air_quality_data(timeout: int = 10) -> dict[str, Any] | None:
+    """Pobiera dane o jakości powietrza (smog: EAQI, PM2.5, PM10) z Open-Meteo."""
+    params = {
+        "latitude": LATITUDE,
+        "longitude": LONGITUDE,
+        "current": "european_aqi,pm2_5,pm10",
+        "timezone": TIMEZONE,
+    }
+    try:
+        response = requests.get(OPEN_METEO_AQ_URL, params=params, timeout=timeout)
+        response.raise_for_status()
+        return response.json()
+    except requests.RequestException:
+        return None
+
+
+def describe_aqi(aqi: float) -> tuple[str, bool]:
+    """Zwraca polską ocenę europejskiego indeksu jakości powietrza i flagę alertu."""
+    if aqi <= 20:
+        return ("BARDZO DOBRA", False)
+    if aqi <= 40:
+        return ("DOBRA", False)
+    if aqi <= 60:
+        return ("UMIARKOWANA", False)
+    if aqi <= 80:
+        return ("DOSTATECZNA", False)
+    if aqi <= 100:
+        return ("ZŁA", True)
+    return ("BARDZO ZŁA", True)
 
 
 def describe_weather(code: int, is_day: bool = True) -> tuple[str, str]:
@@ -527,12 +565,314 @@ def render_weather_image(
     return out_path
 
 
+def render_details_image(
+    data: dict[str, Any],
+    air_quality: dict[str, Any] | None = None,
+    output_path: str | Path = DOCS_DETAILS_OUTPUT_PATH,
+) -> Path:
+    """Renderuje drugi ekran szczegółowy (wykres 18h, smog, wschód/zachód, UV)."""
+    image = Image.new("L", (WIDTH, HEIGHT), color=255)
+    draw = ImageDraw.Draw(image)
+
+    font_city = load_font(34, bold=True)
+    font_subtitle = load_font(16, bold=False)
+    font_meta = load_font(18, bold=False)
+    font_meta_small = load_font(15, bold=False)
+    font_section = load_font(17, bold=True)
+    font_axis = load_font(14, bold=False)
+    font_point = load_font(15, bold=True)
+    font_legend = load_font(14, bold=False)
+    font_aqi_badge = load_font(22, bold=True)
+    font_stat_label = load_font(13, bold=True)
+    font_stat_val = load_font(25, bold=True)
+    font_footer = load_font(13, bold=False)
+
+    current = data["current"]
+    daily = data.get("daily", {})
+    hourly = data.get("hourly", {})
+
+    now_local = datetime.now()
+    current_time_str = current.get("time")
+    if current_time_str:
+        try:
+            updated_dt = datetime.fromisoformat(current_time_str)
+        except ValueError:
+            updated_dt = now_local
+    else:
+        updated_dt = now_local
+
+    margin_x = 36
+    right_x = WIDTH - margin_x
+
+    # --- 1. Nagłówek ---
+    draw_text(draw, margin_x, 24, CITY_NAME, font_city, fill=0, align="left")
+    draw_text(draw, margin_x, 64, "Szczegóły • 18h i smog", font_subtitle, fill=80, align="left")
+    draw_text(
+        draw,
+        right_x,
+        32,
+        f"Aktualizacja: {updated_dt.strftime('%H:%M')}",
+        font_meta,
+        fill=40,
+        align="right",
+    )
+    draw_text(
+        draw,
+        right_x,
+        58,
+        updated_dt.strftime("%d.%m.%Y"),
+        font_meta_small,
+        fill=90,
+        align="right",
+    )
+    draw.line((margin_x, 94, right_x, 94), fill=0, width=2)
+
+    # --- 2. Wykres godzinowy 18h (temperatura + prawdopodobieństwo opadów) ---
+    draw_text(draw, margin_x, 110, "PROGNOZA GODZINOWA (18H)", font_section, fill=40, align="left")
+    draw.line((margin_x, 138, right_x, 138), fill=0, width=2)
+
+    h_times = hourly.get("time", [])
+    h_temps = hourly.get("temperature_2m", [])
+    h_precip = hourly.get("precipitation_probability", [])
+
+    # Znajdź bieżącą godzinę w tablicy hourly
+    target_hour_key = updated_dt.strftime("%Y-%m-%dT%H:00")
+    start_idx = 0
+    for idx, ts in enumerate(h_times):
+        if ts >= target_hour_key:
+            start_idx = idx
+            break
+
+    count = min(18, len(h_times) - start_idx, len(h_temps) - start_idx)
+    chart_left = 74
+    chart_right = right_x - 20
+    chart_top = 172
+    chart_bottom = 352
+    chart_w = chart_right - chart_left
+    chart_h = chart_bottom - chart_top
+
+    if count >= 2:
+        slice_times = h_times[start_idx : start_idx + count]
+        slice_temps = [float(v) for v in h_temps[start_idx : start_idx + count]]
+        slice_precip = [
+            float(h_precip[start_idx + k])
+            if (start_idx + k) < len(h_precip) and h_precip[start_idx + k] is not None
+            else 0.0
+            for k in range(count)
+        ]
+
+        t_min = math.floor(min(slice_temps)) - 1
+        t_max = math.ceil(max(slice_temps)) + 1
+        if t_max - t_min < 4:
+            mid = (t_min + t_max) / 2
+            t_min = math.floor(mid - 2)
+            t_max = math.ceil(mid + 2)
+        t_span = max(t_max - t_min, 1)
+
+        # Siatka pozioma + etykiety osi Y (°C)
+        for step in (0.0, 0.5, 1.0):
+            gy = chart_bottom - step * chart_h
+            val = t_min + step * t_span
+            draw.line((chart_left, gy, chart_right, gy), fill=200 if step > 0 else 100, width=1)
+            draw_text(draw, chart_left - 10, gy - 8, f"{round(val)}°", font_axis, fill=80, align="right")
+
+        # Słupki opadów w dolnej części wykresu (0–100% -> 0–55% wysokości wykresu)
+        bar_w = max(8, int(chart_w / count * 0.55))
+        for k in range(count):
+            px = chart_left + (chart_w * k / (count - 1))
+            prob = max(0.0, min(100.0, slice_precip[k]))
+            if prob > 0:
+                bar_h = (prob / 100.0) * (chart_h * 0.55)
+                x1 = max(chart_left, px - bar_w / 2)
+                x2 = min(chart_right, px + bar_w / 2)
+                draw.rectangle((x1, chart_bottom - bar_h, x2, chart_bottom), fill=215, outline=130, width=1)
+
+        # Krzywa temperatury
+        pts: list[tuple[float, float]] = []
+        for k in range(count):
+            px = chart_left + (chart_w * k / (count - 1))
+            py = chart_bottom - ((slice_temps[k] - t_min) / t_span) * chart_h
+            pts.append((px, py))
+
+        draw.line(pts, fill=0, width=4, joint="curve")
+
+        # Punkty + etykiety co 3 godziny + ostatnia godzina
+        label_indices = list(range(0, count, 3))
+        if (count - 1) not in label_indices and (count - 1) - label_indices[-1] >= 2:
+            label_indices.append(count - 1)
+
+        for k in label_indices:
+            px, py = pts[k]
+            draw.ellipse((px - 5, py - 5, px + 5, py + 5), fill=0, outline=255, width=1)
+            # Etykieta temperatury nad punktem (albo pod, jeśli bardzo wysoko)
+            label_y = py - 24 if py > chart_top + 26 else py + 10
+            draw_text(draw, px, label_y, f"{round(slice_temps[k])}°", font_point, fill=0, align="center")
+            # Godzina na osi X
+            hour_lbl = slice_times[k][11:16] if len(slice_times[k]) >= 16 else slice_times[k]
+            draw_text(draw, px, chart_bottom + 10, hour_lbl, font_axis, fill=60, align="center")
+            # Prawdopodobieństwo opadów pod godziną (jeśli > 0%)
+            if slice_precip[k] >= 10:
+                draw_text(
+                    draw,
+                    px,
+                    chart_bottom + 29,
+                    f"{round(slice_precip[k])}%",
+                    font_axis,
+                    fill=100,
+                    align="center",
+                )
+    else:
+        draw_text(draw, WIDTH / 2, 250, "Brak danych godzinowych", font_meta, fill=90, align="center")
+
+    # Legenda wykresu
+    draw.line((margin_x, 412, margin_x + 24, 412), fill=0, width=4)
+    draw_text(draw, margin_x + 32, 403, "Temperatura (°C)", font_legend, fill=60, align="left")
+    draw.rectangle((235, 405, 251, 419), fill=215, outline=130, width=1)
+    draw_text(draw, 259, 403, "Szansa opadów (%)", font_legend, fill=60, align="left")
+
+    # --- 3. Jakość powietrza (smog) ---
+    draw_text(draw, margin_x, 444, "JAKOŚĆ POWIETRZA (SMOG)", font_section, fill=40, align="left")
+    draw.line((margin_x, 472, right_x, 472), fill=0, width=2)
+
+    aq_top = 486
+    aq_bottom = 602
+    draw.rounded_rectangle((margin_x, aq_top, right_x, aq_bottom), radius=12, fill=248, outline=0, width=2)
+
+    aq_cur = (air_quality or {}).get("current", {})
+    aqi_val = aq_cur.get("european_aqi")
+    pm25_val = aq_cur.get("pm2_5")
+    pm10_val = aq_cur.get("pm10")
+
+    if aqi_val is not None:
+        aqi_label, is_alert = describe_aqi(float(aqi_val))
+        split_x = 304
+        draw.line((split_x, aq_top + 18, split_x, aq_bottom - 18), fill=160, width=1)
+
+        # Lewa część: ocena + indeks
+        badge_left = margin_x + 18
+        badge_right = split_x - 18
+        badge_top = aq_top + 20
+        badge_bottom = aq_top + 64
+        if is_alert:
+            draw.rounded_rectangle((badge_left, badge_top, badge_right, badge_bottom), radius=8, fill=0)
+            draw_text(
+                draw,
+                (badge_left + badge_right) / 2,
+                badge_top + 10,
+                aqi_label,
+                font_aqi_badge,
+                fill=255,
+                align="center",
+            )
+        else:
+            draw_text(
+                draw,
+                (badge_left + badge_right) / 2,
+                badge_top + 10,
+                aqi_label,
+                font_aqi_badge,
+                fill=0,
+                align="center",
+            )
+        draw_text(
+            draw,
+            (badge_left + badge_right) / 2,
+            aq_top + 76,
+            f"Indeks EAQI: {float(aqi_val):.0f}",
+            font_meta_small,
+            fill=70,
+            align="center",
+        )
+
+        # Prawa część: PM2.5 oraz PM10
+        pm_col_w = (right_x - split_x) / 2
+        pm_stats = [
+            ("PM2.5 (µg/m³)", f"{float(pm25_val):.0f}" if pm25_val is not None else "—"),
+            ("PM10 (µg/m³)", f"{float(pm10_val):.0f}" if pm10_val is not None else "—"),
+        ]
+        for idx, (lbl, val) in enumerate(pm_stats):
+            cx = split_x + pm_col_w * (idx + 0.5)
+            if idx > 0:
+                dx = split_x + pm_col_w
+                draw.line((dx, aq_top + 24, dx, aq_bottom - 24), fill=190, width=1)
+            draw_text(draw, cx, aq_top + 26, lbl, font_stat_label, fill=80, align="center")
+            draw_text(draw, cx, aq_top + 56, val, font_stat_val, fill=0, align="center")
+    else:
+        draw_text(
+            draw,
+            WIDTH / 2,
+            aq_top + 48,
+            "Dane o jakości powietrza chwilowo niedostępne",
+            font_meta,
+            fill=90,
+            align="center",
+        )
+
+    # --- 4. Słońce i indeks UV (dzisiaj) ---
+    draw_text(draw, margin_x, 624, "SŁOŃCE I INDEKS UV (DZISIAJ)", font_section, fill=40, align="left")
+    draw.line((margin_x, 652, right_x, 652), fill=0, width=2)
+
+    sun_top = 666
+    sun_bottom = 756
+    draw.rounded_rectangle((margin_x, sun_top, right_x, sun_bottom), radius=12, fill=248, outline=0, width=2)
+
+    sunrises = daily.get("sunrise", [])
+    sunsets = daily.get("sunset", [])
+    uvs = daily.get("uv_index_max", [])
+
+    sunrise_str = sunrises[0][11:16] if sunrises and len(sunrises[0]) >= 16 else "—"
+    sunset_str = sunsets[0][11:16] if sunsets and len(sunsets[0]) >= 16 else "—"
+    uv_str = f"{float(uvs[0]):.1f}" if uvs and uvs[0] is not None else "—"
+
+    col_w = (right_x - margin_x) / 3
+    sun_stats = [
+        ("WSCHÓD", sunrise_str),
+        ("ZACHÓD", sunset_str),
+        ("MAKS. UV", uv_str),
+    ]
+    for idx, (lbl, val) in enumerate(sun_stats):
+        cx = margin_x + col_w * (idx + 0.5)
+        if idx > 0:
+            dx = margin_x + col_w * idx
+            draw.line((dx, sun_top + 16, dx, sun_bottom - 16), fill=160, width=1)
+        draw_text(draw, cx, sun_top + 18, lbl, font_stat_label, fill=80, align="center")
+        draw_text(draw, cx, sun_top + 48, val, font_stat_val, fill=0, align="center")
+
+    # --- 5. Stopka ---
+    draw_text(
+        draw,
+        WIDTH / 2,
+        774,
+        "Ekran 2/2 • Przycisk zasilania przełącza widok • Open-Meteo.com",
+        font_footer,
+        fill=120,
+        align="center",
+    )
+
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(out_path, format="PNG")
+    return out_path
+
+
 def generate_weather_image(output_path: str | Path = DEFAULT_OUTPUT_PATH) -> Path:
     """Pobiera aktualne dane z Open-Meteo i generuje plik PNG dla Kindle 4."""
     data = fetch_weather_data()
     return render_weather_image(data, output_path=output_path)
 
 
+def generate_all_images(
+    weather_path: str | Path = DOCS_OUTPUT_PATH,
+    details_path: str | Path = DOCS_DETAILS_OUTPUT_PATH,
+) -> tuple[Path, Path]:
+    """Pobiera dane z Open-Meteo i generuje oba ekrany (główny i szczegółowy)."""
+    data = fetch_weather_data()
+    air_quality = fetch_air_quality_data()
+    saved_weather = render_weather_image(data, output_path=weather_path)
+    saved_details = render_details_image(data, air_quality=air_quality, output_path=details_path)
+    return saved_weather, saved_details
+
+
 if __name__ == "__main__":
-    saved_path = generate_weather_image(DOCS_OUTPUT_PATH)
-    print(f"Wygenerowano obraz pogodowy: {saved_path}")
+    weather_file, details_file = generate_all_images(DOCS_OUTPUT_PATH, DOCS_DETAILS_OUTPUT_PATH)
+    print(f"Wygenerowano obrazy pogodowe: {weather_file}, {details_file}")
