@@ -6,7 +6,7 @@ export PATH
 
 SERVER_URL="https://konqu.github.io/kindle-weather-app/weather.png"
 IMG_PATH="/tmp/weather.png"
-WIFI_WAIT_SECONDS=25
+WIFI_WAIT_SECONDS=30
 LOW_BATTERY_THRESHOLD=15
 
 # Strefa czasowa Polski (CET/CEST z automatyczną zmianą czasu letniego/zimowego)
@@ -36,16 +36,26 @@ i=0
 while [ "$i" -lt "$WIFI_WAIT_SECONDS" ]; do
     STATE="$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)"
     if [ "$STATE" = "CONNECTED" ]; then
-        sleep 2
+        sleep 3
         break
     fi
     sleep 1
     i=$((i + 1))
 done
 
-# Pobierz obraz pogody (z parametrem ?t=... omijającym 10-minutowy cache CDN GitHub Pages) i wyświetl go na ekranie e-ink
-REQUEST_URL="${SERVER_URL}?t=$(date +%s)"
-if "$CURL_BIN" -fsSLk --connect-timeout 15 --max-time 30 "$REQUEST_URL" -o "$IMG_PATH" && [ -s "$IMG_PATH" ]; then
+# Pobierz obraz pogody (do 3 prób na wypadek chwilowego braku trasy po wybudzeniu Wi-Fi;
+# parametr ?t=... omija 10-minutowy cache CDN GitHub Pages) i wyświetl go na ekranie e-ink
+DOWNLOAD_OK=0
+for attempt in 1 2 3; do
+    REQUEST_URL="${SERVER_URL}?t=$(date +%s)"
+    if "$CURL_BIN" -fsSLk --connect-timeout 15 --max-time 30 "$REQUEST_URL" -o "$IMG_PATH" && [ -s "$IMG_PATH" ]; then
+        DOWNLOAD_OK=1
+        break
+    fi
+    sleep 4
+done
+
+if [ "$DOWNLOAD_OK" -eq 1 ]; then
     eips -c
     eips -g "$IMG_PATH"
 fi
